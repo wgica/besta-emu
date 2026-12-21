@@ -60,6 +60,7 @@ enum ControlId : int {
     ID_BTN_SHOT      = 1013,
     ID_BTN_AUDIO     = 1014,
     ID_BTN_PC_KBD    = 1015,
+    ID_BTN_FW_DIR    = 1016,
     ID_LCD_VIEW      = 1020,
     ID_BEZEL_L       = 1021,
     ID_BEZEL_R       = 1022,
@@ -342,6 +343,7 @@ private:
         _btn_quick    = make_button(ID_BTN_QUICK,     L"快速进桌面", COL_KEY_ACCENT);
         _btn_reset    = make_button(ID_BTN_RESET,     L"重启",       COL_KEY);
         _btn_pause    = make_button(ID_BTN_PAUSE,     L"暂停",       COL_KEY);
+        _btn_fw_dir   = make_button(ID_BTN_FW_DIR,    L"选固件",     COL_KEY_HOT);
         _btn_scale    = make_button(ID_BTN_SCALE,     L"缩放:" + std::to_wstring(_scale) + L"x", COL_KEY);
         _btn_save_q   = make_button(ID_BTN_SAVE_Q,    L"快速存档",   COL_KEY_HOT);
         _btn_load_q   = make_button(ID_BTN_LOAD_Q,    L"快速读档",   COL_KEY_HOT);
@@ -418,7 +420,8 @@ private:
         MoveWindow(_combo_speed, x, y, 104, 200, TRUE); x += 112;
         MoveWindow(_btn_quick, x, y, 88, 26, TRUE); x += 94;
         MoveWindow(_btn_reset, x, y, 54, 26, TRUE); x += 60;
-        MoveWindow(_btn_pause, x, y, 54, 26, TRUE);
+        MoveWindow(_btn_pause, x, y, 54, 26, TRUE); x += 60;
+        MoveWindow(_btn_fw_dir, x, y, 62, 26, TRUE);
 
         // Row 2 toolbar
         y += 32;
@@ -1286,6 +1289,43 @@ private:
             case ID_BTN_PAUSE:
                 toggle_pause();
                 break;
+            case ID_BTN_FW_DIR: {
+                std::wstring picked = pick_firmware_folder_dialog(_hwnd);
+                if (!picked.empty()) {
+                    set_firmware_root(picked);
+                    save_firmware_root_setting(picked);
+                    const auto& profs = get_all_profiles();
+                    int found_idx = -1;
+                    for (size_t i = 0; i < profs.size(); ++i) {
+                        if (profs[i].key == _ui_profile_key && profile_files_exist(profs[i])) {
+                            found_idx = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                    if (found_idx < 0) {
+                        for (size_t i = 0; i < profs.size(); ++i) {
+                            if (profile_files_exist(profs[i])) {
+                                found_idx = static_cast<int>(i);
+                                break;
+                            }
+                        }
+                    }
+                    if (found_idx < 0) {
+                        MessageBoxW(_hwnd,
+                                    L"所选文件夹中未检测到可用的固件镜像。\n\n"
+                                    L"请确认包含：\n"
+                                    L"• 单文件整片镜像（>= 256 MB，任意文件名），或\n"
+                                    L"• 三段式镜像（ROM + DAT + tail，任意文件名/子目录）。",
+                                    L"未找到固件文件", MB_ICONWARNING);
+                    } else {
+                        _cancel_quick = true;
+                        _ui_profile_key = profs[found_idx].key;
+                        SendMessageW(_combo_profile, CB_SETCURSEL, found_idx, 0);
+                        enqueue_cmd(WorkerCmd{CmdType::ResetProfile, profs[found_idx].key, L""});
+                    }
+                }
+                break;
+            }
             case ID_BTN_SCALE:
                 _scale = (_scale % 3) + 1;
                 _btn_meta[ID_BTN_SCALE].label = L"缩放:" + std::to_wstring(_scale) + L"x";
@@ -1392,12 +1432,36 @@ private:
 
     HINSTANCE _hInst = nullptr;
     HWND _hwnd = nullptr;
+    static std::wstring pick_firmware_folder_dialog(HWND owner) {
+        std::wstring result;
+        BROWSEINFOW bi{};
+        bi.hwndOwner = owner;
+        bi.lpszTitle = L"选择包含好易通固件文件的文件夹（任意目录名，支持单文件整片镜像或三段 ROM/DAT/tail）";
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+        if (pidl) {
+            wchar_t path[MAX_PATH]{};
+            if (SHGetPathFromIDListW(pidl, path)) {
+                result = path;
+            }
+            CoTaskMemFree(pidl);
+        }
+        return result;
+    }
+
+    static std::wstring first_available_profile_key() {
+        for (const auto& p : get_all_profiles()) {
+            if (profile_files_exist(p)) return utf8_to_wide(p.key);
+        }
+        return L"";
+    }
+
     HWND _hwnd_lcd = nullptr;
     HWND _hwnd_bezel_l = nullptr, _hwnd_bezel_r = nullptr, _hwnd_kbd = nullptr;
     HWND _lbl_fw = nullptr, _lbl_speed = nullptr, _lbl_brand = nullptr, _lbl_sd = nullptr;
     HWND _lbl_status1 = nullptr, _lbl_status2 = nullptr;
     HWND _combo_profile = nullptr, _combo_speed = nullptr;
-    HWND _btn_quick = nullptr, _btn_reset = nullptr, _btn_pause = nullptr, _btn_scale = nullptr;
+    HWND _btn_quick = nullptr, _btn_reset = nullptr, _btn_pause = nullptr, _btn_fw_dir = nullptr, _btn_scale = nullptr;
     HWND _btn_save_q = nullptr, _btn_load_q = nullptr, _btn_save_as = nullptr, _btn_load_from = nullptr;
     HWND _btn_mount_sd = nullptr, _btn_reset_c = nullptr, _btn_shot = nullptr, _btn_audio = nullptr, _btn_pc_kbd = nullptr;
 
@@ -1470,6 +1534,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
 
     std::string profile = "ba707_512m";
+    bool profile_explicit = false;
     int scale = 2;
     SpeedMode speed = SpeedMode::Speed_Max;
     std::wstring sd_dir;
@@ -1481,6 +1546,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         std::wstring a = argv[i];
         if (a == L"--profile" && i + 1 < argc) {
             profile = wide_to_utf8(argv[++i]);
+            profile_explicit = true;
         } else if (a == L"--scale" && i + 1 < argc) {
             scale = _wtoi(argv[++i]);
         } else if (a == L"--speed" && i + 1 < argc) {
@@ -1515,16 +1581,57 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         timeEndPeriod(1);
         return 1;
     }
+
+    if (!profile_files_exist(*chosen) && !profile_explicit) {
+        for (const auto& p : get_all_profiles()) {
+            if (profile_files_exist(p)) {
+                chosen = &p;
+                profile = p.key;
+                break;
+            }
+        }
+    }
+
     if (!profile_files_exist(*chosen)) {
+        std::wstring prompt =
+            L"未在默认目录找到可用的真机固件文件：\n" + get_firmware_root() + L"\n\n"
+            L"是否现在手动选择固件文件夹？\n"
+            L"（支持任意目录名和文件名，兼容单文件整片镜像或三段 ROM/DAT/tail）";
+        if (MessageBoxW(nullptr, prompt.c_str(), L"选择固件文件夹", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+            BROWSEINFOW bi{};
+            bi.hwndOwner = nullptr;
+            bi.lpszTitle = L"选择包含好易通固件文件的文件夹（任意目录名，支持单文件整片镜像或三段 ROM/DAT/tail）";
+            bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+            PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+            if (pidl) {
+                wchar_t path[MAX_PATH]{};
+                if (SHGetPathFromIDListW(pidl, path)) {
+                    set_firmware_root(path);
+                    save_firmware_root_setting(path);
+                    chosen = find_profile(profile);
+                    if (!chosen || !profile_files_exist(*chosen)) {
+                        for (const auto& p : get_all_profiles()) {
+                            if (profile_files_exist(p)) {
+                                chosen = &p;
+                                profile = p.key;
+                                break;
+                            }
+                        }
+                    }
+                }
+                CoTaskMemFree(pidl);
+            }
+        }
+    }
+
+    if (!chosen || !profile_files_exist(*chosen)) {
         std::wstring msg =
-            L"未找到所需的真机固件文件！\n\n"
-            L"当前固件目录:\n" + get_firmware_root() + L"\n\n"
-            L"请将自行从真机导出的以下文件放入对应子目录:\n"
-            L"  - " + chosen->rom_path + L"\n"
-            L"  - " + chosen->dat_path + L"\n"
-            L"  - " + chosen->tail_path + L"\n\n"
-            L"也可以通过启动参数 --firmware-dir <路径> 或环境变量 BESTA_FIRMWARE_DIR 指定固件目录。\n"
-            L"（本项目不包含任何受版权保护的官方固件文件。）";
+            L"未找到可用的真机固件文件。\n\n"
+            L"当前目录:\n" + get_firmware_root() + L"\n\n"
+            L"请放入：\n"
+            L"• 单文件整片镜像（>= 256 MB，任意文件名），或\n"
+            L"• 三段式镜像（ROM + DAT + tail，任意文件名/子目录）。\n\n"
+            L"也可以通过启动参数 --firmware-dir <路径> 或环境变量 BESTA_FIRMWARE_DIR 指定。";
         MessageBoxW(nullptr, msg.c_str(), L"缺少固件文件", MB_ICONWARNING);
         CoUninitialize();
         timeEndPeriod(1);

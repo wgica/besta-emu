@@ -90,6 +90,7 @@ private:
     std::vector<uint8_t> _bfx_table;
     mutable FILE* _dat_fp = nullptr;
     mutable FILE* _tail_fp = nullptr;
+    uint64_t _dat_base_off = 0;
     uint64_t _dat_size = 0;
     uint64_t _tail_size = 0;
 

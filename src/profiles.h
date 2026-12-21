@@ -35,6 +35,8 @@ struct ResolvedSyscalls {
 std::wstring find_app_root();
 void set_firmware_root(const std::wstring& dir);
 std::wstring get_firmware_root();
+void save_firmware_root_setting(const std::wstring& dir);
+std::wstring load_firmware_root_setting();
 std::wstring get_state_dir();
 bool profile_files_exist(const FirmwareProfile& prof);
 const std::vector<FirmwareProfile>& get_all_profiles();

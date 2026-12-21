@@ -49,10 +49,17 @@ cmake --build build --config Release
 
 ## 放置固件（BYO Firmware）
 
-详见 [firmware/README.md](firmware/README.md)。默认从 `./firmware/` 读取；也可通过以下方式指定目录：
+详见 [firmware/README.md](firmware/README.md)。支持**任意文件夹、任意文件名**，自动识别：
 
+- **单文件整片镜像**（如 `dfutool read -s 0 -o full.bin`，`>= 256 MB`）
+- **三段式镜像**（`ROM` + `DAT` + `tail`）
+
+指定目录的方式（按优先级）：
+
+- 启动参数：`--firmware-dir C:\path\to\firmware`
 - 环境变量：`BESTA_FIRMWARE_DIR=C:\path\to\firmware`
-- 命令行参数：`--firmware-dir C:\path\to\firmware`
+- 界面内点击 **“选固件”** 按钮（或启动缺失时弹窗选择），会自动记住到 `state/firmware_dir.txt`
+- 默认读取程序根目录下的 `./firmware/`
 
 ## 启动参数
 

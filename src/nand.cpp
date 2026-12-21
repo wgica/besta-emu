@@ -41,26 +41,54 @@ NandFlashDevice::NandFlashDevice(const FirmwareProfile& profile, bool enable_ove
       _total_pages(std::max<uint32_t>(profile.block_size / profile.page_size,
                                       profile.total_blocks * (profile.block_size / profile.page_size))),
       _reserved_bytes(std::max<uint64_t>(0x40000, profile.block_size)) {
-    FILE* rom_fp = _wfopen(profile.rom_path.c_str(), L"rb");
-    if (!rom_fp) {
-        throw std::runtime_error("Failed to open DFU ROM read-only");
-    }
-    uint64_t rom_sz = get_file_size_u64(profile.rom_path);
-    _rom_bytes.resize(static_cast<size_t>(rom_sz));
-    if (rom_sz > 0) {
-        size_t got = fread(_rom_bytes.data(), 1, static_cast<size_t>(rom_sz), rom_fp);
-        _rom_bytes.resize(got);
-    }
-    fclose(rom_fp);
+    bool single_file = profile.dat_path.empty() && profile.tail_path.empty();
+    if (single_file) {
+        FILE* rom_fp = _wfopen(profile.rom_path.c_str(), L"rb");
+        if (!rom_fp) {
+            throw std::runtime_error("Failed to open firmware image read-only");
+        }
+        uint64_t full_sz = get_file_size_u64(profile.rom_path);
+        uint64_t rom_len = std::min<uint64_t>(0x400000ULL, full_sz);
+        _rom_bytes.resize(static_cast<size_t>(rom_len));
+        if (rom_len > 0) {
+            size_t got = fread(_rom_bytes.data(), 1, static_cast<size_t>(rom_len), rom_fp);
+            _rom_bytes.resize(got);
+            rom_len = got;
+        }
+        fclose(rom_fp);
 
-    _dat_fp = _wfopen(profile.dat_path.c_str(), L"rb");
-    _tail_fp = _wfopen(profile.tail_path.c_str(), L"rb");
-    if (!_dat_fp || !_tail_fp) {
-        close();
-        throw std::runtime_error("Failed to open DFU DAT/tail read-only");
+        _dat_fp = _wfopen(profile.rom_path.c_str(), L"rb");
+        if (!_dat_fp) {
+            close();
+            throw std::runtime_error("Failed to reopen firmware image read-only");
+        }
+        _dat_base_off = rom_len;
+        _dat_size = (full_sz > rom_len) ? (full_sz - rom_len) : 0;
+        _tail_fp = nullptr;
+        _tail_size = 0;
+    } else {
+        FILE* rom_fp = _wfopen(profile.rom_path.c_str(), L"rb");
+        if (!rom_fp) {
+            throw std::runtime_error("Failed to open DFU ROM read-only");
+        }
+        uint64_t rom_sz = get_file_size_u64(profile.rom_path);
+        _rom_bytes.resize(static_cast<size_t>(rom_sz));
+        if (rom_sz > 0) {
+            size_t got = fread(_rom_bytes.data(), 1, static_cast<size_t>(rom_sz), rom_fp);
+            _rom_bytes.resize(got);
+        }
+        fclose(rom_fp);
+
+        _dat_fp = _wfopen(profile.dat_path.c_str(), L"rb");
+        _tail_fp = _wfopen(profile.tail_path.c_str(), L"rb");
+        if (!_dat_fp || !_tail_fp) {
+            close();
+            throw std::runtime_error("Failed to open DFU DAT/tail read-only");
+        }
+        _dat_base_off = 0;
+        _dat_size = get_file_size_u64(profile.dat_path);
+        _tail_size = get_file_size_u64(profile.tail_path);
     }
-    _dat_size = get_file_size_u64(profile.dat_path);
-    _tail_size = get_file_size_u64(profile.tail_path);
 
     build_bfx_table();
 
@@ -120,7 +148,7 @@ void NandFlashDevice::read_backing_page(uint32_t page_idx, uint8_t* out_main) co
 
     uint64_t dat_off = log_off - rom_len;
     if (dat_off < _dat_size && _dat_fp) {
-        _fseeki64(_dat_fp, static_cast<long long>(dat_off), SEEK_SET);
+        _fseeki64(_dat_fp, static_cast<long long>(_dat_base_off + dat_off), SEEK_SET);
         size_t n = static_cast<size_t>(std::min<uint64_t>(_page_size, _dat_size - dat_off));
         fread(out_main, 1, n, _dat_fp);
         return;
