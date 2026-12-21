@@ -1,0 +1,37 @@
+# Build artifacts
+build/
+out/
+*.exe
+*.dll
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.obj
+
+# Runtime state, overlays, snapshots, screenshots
+state/
+*.bst
+*.png
+
+# Third-party dependencies
+third_party/
+
+# User-provided firmware dumps (never commit)
+firmware/*
+!firmware/README.md
+*.bin
+*.rom
+*.dat
+
+# IDE / editor / analysis files
+.vs/
+.vscode/
+*.user
+*.suo
+*.i64
+*.idb
+
+# Python
+__pycache__/
+*.pyc
