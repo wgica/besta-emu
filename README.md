@@ -95,4 +95,4 @@ python tools/compare_bench.py real_sysbench.txt emu_1x.txt --labels Real EMU-1x
 
 ## 许可证
 
-本项目依赖基于 QEMU 的 Unicorn Engine（GPL-2.0），计划采用 **GPL-2.0** 协议开源。上传 GitHub 前请将官方完整协议文本放入根目录 `LICENSE` 文件中（可从 GitHub 仓库界面添加或访问 https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt）。
+本项目依赖基于 QEMU 的 Unicorn Engine（GPL-2.0），采用 **GPL-2.0** 协议开源。
