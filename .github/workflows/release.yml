@@ -1,0 +1,108 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Unicorn 2.1.4 SDK
+        run: |
+          $pkgDir = Join-Path "${{ github.workspace }}" "third_party/unicorn_pkg"
+          python -m pip install --target "$pkgDir" "unicorn==2.1.4"
+          $ucRoot = Join-Path $pkgDir "unicorn"
+          $header = Join-Path $ucRoot "include/unicorn/unicorn.h"
+          $dll = Join-Path $ucRoot "lib/unicorn.dll"
+          if (-not (Test-Path $header)) {
+            throw "Unicorn header not found: $header"
+          }
+          if (-not (Test-Path $dll)) {
+            throw "Unicorn DLL not found: $dll"
+          }
+          "UNICORN_ROOT=$($ucRoot -replace '\\', '/')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Configure CMake
+        run: cmake -S . -B build -A x64 -DUNICORN_ROOT="$env:UNICORN_ROOT"
+
+      - name: Build Release
+        run: cmake --build build --config Release
+
+      - name: Run unit tests
+        run: .\build\Release\besta_emu_test.exe
+
+      - name: Package Windows x64 archive
+        run: |
+          $version = if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            "${{ github.ref_name }}"
+          } else {
+            "dev-${{ github.run_number }}"
+          }
+          $pkgName = "besta-emu-$version-win-x64"
+          $stage = Join-Path "dist" $pkgName
+          New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage "firmware"), (Join-Path $stage "tools") | Out-Null
+
+          Copy-Item "build/Release/besta_emu.exe" $stage
+          Copy-Item "build/Release/besta_emu_test.exe" $stage
+          Copy-Item "build/Release/besta_bench.exe" $stage
+          Copy-Item "build/Release/unicorn.dll" $stage
+          Copy-Item "README.md" $stage
+          Copy-Item "firmware/README.md" (Join-Path $stage "firmware")
+          Copy-Item "tools/compare_bench.py" (Join-Path $stage "tools")
+          if (Test-Path "LICENSE") {
+            Copy-Item "LICENSE" $stage
+          }
+
+          $zipPath = Join-Path "dist" "$pkgName.zip"
+          Compress-Archive -Path $stage -DestinationPath $zipPath -Force
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $pkgName.zip" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
+
+          "PKG_ZIP=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_TAG=${{ github.ref_name }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: besta-emu-win-x64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = @"
+          ### Windows x64 预编译版使用说明
+
+          - **自带固件（BYO Firmware）**：本 Release **不包含**任何官方固件、词典库或字库文件。请参考压缩包内的 ``firmware/README.md`` 自行从个人设备导出后放入 ``firmware/`` 目录（或使用 ``--firmware-dir`` / ``BESTA_FIRMWARE_DIR`` 指定）。
+          - **运行库要求**：如果启动时提示缺少 ``VCRUNTIME140.dll`` / ``MSVCP140.dll``，请安装 Microsoft Visual C++ 2015–2022 Redistributable (x64)。
+          - **开源依赖**：压缩包内置 **Unicorn Engine 2.1.4**（GPL-2.0），对应源码见 <https://github.com/unicorn-engine/unicorn/releases/tag/2.1.4>。
+          "@
+          $notesPath = "dist/RELEASE_NOTES.md"
+          $notes | Out-File -FilePath $notesPath -Encoding utf8
+          gh release create "$env:RELEASE_TAG" "$env:PKG_ZIP" "dist/SHA256SUMS.txt" `
+            --title "besta-emu $env:RELEASE_TAG" `
+            --notes-file "$notesPath" `
+            --generate-notes
